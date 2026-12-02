@@ -96,6 +96,42 @@ public class MarketTests
         Assert.AreEqual(2_500_000_000, result.Subticks);
     }
 
+    [TestCase(OrderType.Limit, 13, 50, 7)]
+    [TestCase(OrderType.StopMarket, 13, 50, 7)]
+    [TestCase(OrderType.StopLimit, 13, 50, 7)]
+    [TestCase(OrderType.Limit, 0, 0, 0)]
+    [TestCase(OrderType.Limit, 23, 59, 59)]
+    public void CreateOrder_DayOrder_ExpiresAtNextMidnightUtc(OrderType orderType, int hour, int minute, int second)
+    {
+        var orderTime = new DateTime(2026, 11, 30, hour, minute, second, DateTimeKind.Utc);
+        var properties = new dYdXOrderProperties { TimeInForce = TimeInForce.Day };
+        Order order = orderType switch
+        {
+            OrderType.Limit => new LimitOrder(_ethusd, 0.1m, 2500m, orderTime, properties: properties),
+            OrderType.StopMarket => new StopMarketOrder(_ethusd, 0.1m, 2500m, orderTime, properties: properties),
+            _ => new StopLimitOrder(_ethusd, 0.1m, 2500m, 2500m, orderTime, properties: properties)
+        };
+
+        var result = _market.CreateOrder(order, clientId: 42);
+
+        // 2026-12-01 00:00:00 UTC
+        Assert.AreEqual(1796083200u, result.GoodTilBlockTime);
+    }
+
+    [Test]
+    public void CreateOrder_GoodTilDateOrder_ExpiresAtItsExpiry()
+    {
+        var order = new LimitOrder(_ethusd, 0.1m, 2500m, new DateTime(2026, 11, 30, 13, 50, 7, DateTimeKind.Utc),
+            properties: new dYdXOrderProperties
+            {
+                TimeInForce = new GoodTilDateTimeInForce(new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc))
+            });
+
+        var result = _market.CreateOrder(order, clientId: 42);
+
+        Assert.AreEqual(1893456000u, result.GoodTilBlockTime);
+    }
+
     [Test]
     public void CreateOrder_LongTermStopLimitOrder_UsesLimitPriceForSubticks()
     {

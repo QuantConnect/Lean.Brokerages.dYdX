@@ -263,7 +263,7 @@ public class Market
         SymbolProperties symbolProperties)
     {
         // simulate long term order expiry
-        // Day => add 24 hours
+        // Day => midnight UTC after the order's time, when LEAN expires crypto day orders
         // GoodTilCanceled => add 90 days,
         // max supported by dYdX is 95 days, ref https://github.com/dydxprotocol/v4-chain/blob/4eb219b1b726df9ba17c9939e8bb9296f5e98bb3/protocol/x/clob/types/constants.go#L17
         if (!_gtcWarningSent)
@@ -275,7 +275,7 @@ public class Market
         var expiry = order.TimeInForce switch
         {
             GoodTilDateTimeInForce dateTimeInForce => dateTimeInForce.Expiry,
-            DayTimeInForce => DateTime.UtcNow.AddHours(24),
+            DayTimeInForce => order.Time.Date.AddDays(1),
             GoodTilCanceledTimeInForce => DateTime.UtcNow.AddDays(90),
             _ => throw new NotImplementedException($"Order's parameter '{nameof(order.TimeInForce)}' of type '{order.TimeInForce.GetType().Name}' is not supported.")
         };
