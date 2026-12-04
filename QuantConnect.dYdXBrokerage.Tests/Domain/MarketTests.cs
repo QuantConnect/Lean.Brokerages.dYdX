@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Reflection;
 using NUnit.Framework;
 using QuantConnect.Brokerages.dYdX.Api;
 using QuantConnect.Brokerages.dYdX.Domain;
@@ -96,27 +97,46 @@ public class MarketTests
         Assert.AreEqual(2_500_000_000, result.Subticks);
     }
 
-    [TestCase(OrderType.Limit, 13, 50, 7)]
-    [TestCase(OrderType.StopMarket, 13, 50, 7)]
-    [TestCase(OrderType.StopLimit, 13, 50, 7)]
-    [TestCase(OrderType.Limit, 0, 0, 0)]
-    [TestCase(OrderType.Limit, 23, 59, 59)]
-    public void CreateOrder_DayOrder_ExpiresAtNextMidnightUtc(OrderType orderType, int hour, int minute, int second)
+    [TestCase(OrderType.Limit)]
+    [TestCase(OrderType.StopMarket)]
+    [TestCase(OrderType.StopLimit)]
+    public void CreateOrder_DayOrder_ExpiresAtEndOfUtcDay(OrderType orderType)
     {
-        var orderTime = new DateTime(2026, 11, 30, hour, minute, second, DateTimeKind.Utc);
         var properties = new dYdXOrderProperties { TimeInForce = TimeInForce.Day };
         Order order = orderType switch
         {
-            OrderType.Limit => new LimitOrder(_ethusd, 0.1m, 2500m, orderTime, properties: properties),
-            OrderType.StopMarket => new StopMarketOrder(_ethusd, 0.1m, 2500m, orderTime, properties: properties),
-            _ => new StopLimitOrder(_ethusd, 0.1m, 2500m, 2500m, orderTime, properties: properties)
+            OrderType.Limit => new LimitOrder(_ethusd, 0.1m, 2500m, DateTime.UtcNow, properties: properties),
+            OrderType.StopMarket => new StopMarketOrder(_ethusd, 0.1m, 2500m, DateTime.UtcNow, properties: properties),
+            _ => new StopLimitOrder(_ethusd, 0.1m, 2500m, 2500m, DateTime.UtcNow, properties: properties)
         };
 
+        var before = DateTime.UtcNow;
         var result = _market.CreateOrder(order, clientId: 42);
+        var after = DateTime.UtcNow;
 
-        // 2026-12-01 00:00:00 UTC
-        Assert.AreEqual(1796083200u, result.GoodTilBlockTime);
+        Assert.GreaterOrEqual(result.GoodTilBlockTime, ToUnixTime(GetDayOrderExpiry(before)));
+        Assert.LessOrEqual(result.GoodTilBlockTime, ToUnixTime(GetDayOrderExpiry(after)));
     }
+
+    [TestCase("2026-11-30 00:00:00", "2026-12-01 00:00:00")]
+    [TestCase("2026-11-30 13:50:07", "2026-12-01 00:00:00")]
+    [TestCase("2026-11-30 23:59:50", "2026-12-01 00:00:00")]
+    [TestCase("2026-11-30 23:59:55", "2026-12-01 00:00:05")]
+    [TestCase("2026-11-30 23:59:59", "2026-12-01 00:00:09")]
+    public void GetDayOrderExpiry_IsEndOfUtcDayOrTenSecondsAhead(string utcNow, string expected)
+    {
+        var expiry = GetDayOrderExpiry(Parse.DateTimeExact(utcNow, DateFormat.UI));
+
+        Assert.AreEqual(Parse.DateTimeExact(expected, DateFormat.UI), expiry);
+    }
+
+    private static DateTime GetDayOrderExpiry(DateTime utcNow)
+    {
+        var method = typeof(DydxMarket).GetMethod("GetDayOrderExpiry", BindingFlags.NonPublic | BindingFlags.Static);
+        return (DateTime)method.Invoke(null, new object[] { utcNow });
+    }
+
+    private static uint ToUnixTime(DateTime dateTime) => Convert.ToUInt32(Time.DateTimeToUnixTimeStamp(dateTime));
 
     [Test]
     public void CreateOrder_GoodTilDateOrder_ExpiresAtItsExpiry()

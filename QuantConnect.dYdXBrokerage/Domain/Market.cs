@@ -263,7 +263,7 @@ public class Market
         SymbolProperties symbolProperties)
     {
         // simulate long term order expiry
-        // Day => midnight UTC after the order's time, when LEAN expires crypto day orders
+        // Day => end of the UTC day, when LEAN expires crypto day orders
         // GoodTilCanceled => add 90 days,
         // max supported by dYdX is 95 days, ref https://github.com/dydxprotocol/v4-chain/blob/4eb219b1b726df9ba17c9939e8bb9296f5e98bb3/protocol/x/clob/types/constants.go#L17
         if (!_gtcWarningSent)
@@ -275,7 +275,7 @@ public class Market
         var expiry = order.TimeInForce switch
         {
             GoodTilDateTimeInForce dateTimeInForce => dateTimeInForce.Expiry,
-            DayTimeInForce => order.Time.Date.AddDays(1),
+            DayTimeInForce => GetDayOrderExpiry(DateTime.UtcNow),
             GoodTilCanceledTimeInForce => DateTime.UtcNow.AddDays(90),
             _ => throw new NotImplementedException($"Order's parameter '{nameof(order.TimeInForce)}' of type '{order.TimeInForce.GetType().Name}' is not supported.")
         };
@@ -303,6 +303,16 @@ public class Market
             default:
                 throw new NotSupportedException($"{nameof(ConfigureLongTermOrder)}: unsupported order type '{order.Type}'.");
         }
+    }
+
+    /// <summary>
+    /// Gets the expiry of a day order: the end of the UTC day, or 10 seconds from now when less than that is left.
+    /// The chain rejects an order whose expiry isn't after the previous block's time.
+    /// </summary>
+    private static DateTime GetDayOrderExpiry(DateTime utcNow)
+    {
+        var endOfDay = Expiry.EndOfDay(utcNow);
+        return endOfDay - utcNow < TimeSpan.FromSeconds(10) ? utcNow.AddSeconds(10) : endOfDay;
     }
 
     private void OnMessage(BrokerageMessageEvent brokerageMessageEvent)
