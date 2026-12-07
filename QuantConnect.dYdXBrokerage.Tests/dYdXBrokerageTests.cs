@@ -15,6 +15,8 @@
 
 using System;
 using System.Linq;
+using System.Threading;
+using System.Diagnostics;
 using NUnit.Framework;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
@@ -153,18 +155,25 @@ namespace QuantConnect.Brokerages.dYdX.Tests
         [Test]
         public void GetOpenOrdersWhenLimitOrderIsDay()
         {
-            var utcNow = DateTime.UtcNow;
-            var endOfDay = Expiry.EndOfDay(utcNow);
-            if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
-            {
-                Assert.Ignore("Too close to midnight UTC: the day order would expire during the test");
-            }
+            var endOfDay = IgnoreNearEndOfUtcDay();
 
             var parameters = new NonUpdateableLimitOrderTestParameters(_linkusd, 1000m, 1m, new dYdXOrderProperties { TimeInForce = TimeInForce.Day });
             var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(1m), OrderStatus.Submitted);
+            var brokerId = order.BrokerId.Single();
 
-            var openOrder = Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
+            // the indexer REST API can lag behind the WebSocket update that reported the order as submitted
+            Order openOrder = null;
+            var stopwatch = Stopwatch.StartNew();
+            while (openOrder == null && stopwatch.Elapsed < TimeSpan.FromSeconds(30))
+            {
+                openOrder = Brokerage.GetOpenOrders().SingleOrDefault(o => o.BrokerId.Contains(brokerId));
+                if (openOrder == null)
+                {
+                    Thread.Sleep(TimeSpan.FromSeconds(1));
+                }
+            }
 
+            Assert.IsNotNull(openOrder, $"Order {brokerId} wasn't listed in the open orders");
             var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
             Assert.IsNotNull(timeInForce);
             Assert.AreEqual(endOfDay, timeInForce.Expiry);
@@ -180,11 +189,44 @@ namespace QuantConnect.Brokerages.dYdX.Tests
         [Test, TestCaseSource(nameof(DayOrderParameters))]
         public void CancelOrderWhenOrderIsDay(OrderTestParameters parameters)
         {
+            // an order expiring at the end of the day would also be reported as canceled
+            IgnoreNearEndOfUtcDay();
+
             var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(1m), OrderStatus.Submitted);
 
-            OrderCancelledResetEvent.Reset();
-            Assert.IsTrue(Brokerage.CancelOrder(order));
-            Assert.IsTrue(OrderCancelledResetEvent.WaitOne(TimeSpan.FromSeconds(20)), "Order timeout to cancel");
+            using var canceled = new ManualResetEventSlim(false);
+            EventHandler<List<OrderEvent>> onOrdersStatusChanged = (_, orderEvents) =>
+            {
+                if (orderEvents.Any(e => e.OrderId == order.Id && e.Status == OrderStatus.Canceled))
+                {
+                    canceled.Set();
+                }
+            };
+            Brokerage.OrdersStatusChanged += onOrdersStatusChanged;
+            try
+            {
+                Assert.IsTrue(Brokerage.CancelOrder(order));
+                Assert.IsTrue(canceled.Wait(TimeSpan.FromSeconds(20)), $"Order {order.Id} wasn't canceled");
+            }
+            finally
+            {
+                Brokerage.OrdersStatusChanged -= onOrdersStatusChanged;
+            }
+        }
+
+        /// <summary>
+        /// Ignores the test in the last minute of the UTC day, when a day order would expire during it
+        /// </summary>
+        /// <returns>The end of the current UTC day</returns>
+        private static DateTime IgnoreNearEndOfUtcDay()
+        {
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
+            {
+                Assert.Ignore("Too close to midnight UTC: the day order would expire during the test");
+            }
+            return endOfDay;
         }
 
         public static Security CreateSecurity(Symbol symbol)
