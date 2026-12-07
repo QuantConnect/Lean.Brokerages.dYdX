@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Linq;
 using NUnit.Framework;
 using QuantConnect.Interfaces;
 using QuantConnect.Securities;
@@ -22,6 +23,8 @@ using Moq;
 using QuantConnect.Configuration;
 using QuantConnect.Data;
 using QuantConnect.Data.Market;
+using QuantConnect.Orders;
+using QuantConnect.Orders.TimeInForces;
 using QuantConnect.Packets;
 using QuantConnect.Tests.Brokerages;
 using QuantConnect.Tests.Common.Securities;
@@ -33,6 +36,7 @@ namespace QuantConnect.Brokerages.dYdX.Tests
     public partial class dYdXBrokerageTests : BrokerageTests
     {
         private static readonly Symbol _ethusd = Symbol.Create("ETHUSD", SecurityType.CryptoFuture, Market.DYDX);
+        private static readonly Symbol _linkusd = Symbol.Create("LINKUSD", SecurityType.CryptoFuture, Market.DYDX);
 
         protected override Symbol Symbol => _ethusd;
         protected override SecurityType SecurityType => SecurityType.CryptoFuture;
@@ -144,6 +148,43 @@ namespace QuantConnect.Brokerages.dYdX.Tests
         public override void LongFromShort(OrderTestParameters parameters)
         {
             base.LongFromShort(parameters);
+        }
+
+        [Test]
+        public void GetOpenOrdersWhenLimitOrderIsDay()
+        {
+            var utcNow = DateTime.UtcNow;
+            var endOfDay = Expiry.EndOfDay(utcNow);
+            if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
+            {
+                Assert.Ignore("Too close to midnight UTC: the day order would expire during the test");
+            }
+
+            var parameters = new NonUpdateableLimitOrderTestParameters(_linkusd, 1000m, 1m, new dYdXOrderProperties { TimeInForce = TimeInForce.Day });
+            var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(1m), OrderStatus.Submitted);
+
+            var openOrder = Brokerage.GetOpenOrders().Single(o => o.BrokerId.Contains(order.BrokerId.Single()));
+
+            var timeInForce = openOrder.TimeInForce as GoodTilDateTimeInForce;
+            Assert.IsNotNull(timeInForce);
+            Assert.AreEqual(endOfDay, timeInForce.Expiry);
+        }
+
+        private static IEnumerable<TestCaseData> DayOrderParameters()
+        {
+            var properties = new dYdXOrderProperties { TimeInForce = TimeInForce.Day };
+            yield return new TestCaseData(new NonUpdateableLimitOrderTestParameters(_linkusd, 1000m, 1m, properties));
+            yield return new TestCaseData(new NonUpdateableStopLimitOrderTestParameters(_linkusd, 1000m, 1m, properties));
+        }
+
+        [Test, TestCaseSource(nameof(DayOrderParameters))]
+        public void CancelOrderWhenOrderIsDay(OrderTestParameters parameters)
+        {
+            var order = PlaceOrderWaitForStatus(parameters.CreateLongOrder(1m), OrderStatus.Submitted);
+
+            OrderCancelledResetEvent.Reset();
+            Assert.IsTrue(Brokerage.CancelOrder(order));
+            Assert.IsTrue(OrderCancelledResetEvent.WaitOne(TimeSpan.FromSeconds(20)), "Order timeout to cancel");
         }
 
         public static Security CreateSecurity(Symbol symbol)

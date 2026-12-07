@@ -275,7 +275,7 @@ public class Market
         var expiry = order.TimeInForce switch
         {
             GoodTilDateTimeInForce dateTimeInForce => dateTimeInForce.Expiry,
-            DayTimeInForce => GetDayOrderExpiry(DateTime.UtcNow),
+            DayTimeInForce => GetDayOrderExpiry(),
             GoodTilCanceledTimeInForce => DateTime.UtcNow.AddDays(90),
             _ => throw new NotImplementedException($"Order's parameter '{nameof(order.TimeInForce)}' of type '{order.TimeInForce.GetType().Name}' is not supported.")
         };
@@ -309,8 +309,9 @@ public class Market
     /// Gets the expiry of a day order: the end of the UTC day, or 10 seconds from now when less than that is left.
     /// The chain rejects an order whose expiry isn't after the previous block's time.
     /// </summary>
-    private static DateTime GetDayOrderExpiry(DateTime utcNow)
+    private static DateTime GetDayOrderExpiry()
     {
+        var utcNow = DateTime.UtcNow;
         var endOfDay = Expiry.EndOfDay(utcNow);
         return endOfDay - utcNow < TimeSpan.FromSeconds(10) ? utcNow.AddSeconds(10) : endOfDay;
     }

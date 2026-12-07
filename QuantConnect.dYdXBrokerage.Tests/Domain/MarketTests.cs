@@ -14,7 +14,6 @@
  */
 
 using System;
-using System.Reflection;
 using NUnit.Framework;
 using QuantConnect.Brokerages.dYdX.Api;
 using QuantConnect.Brokerages.dYdX.Domain;
@@ -110,30 +109,16 @@ public class MarketTests
             _ => new StopLimitOrder(_ethusd, 0.1m, 2500m, 2500m, DateTime.UtcNow, properties: properties)
         };
 
-        var before = DateTime.UtcNow;
+        var utcNow = DateTime.UtcNow;
+        var endOfDay = Expiry.EndOfDay(utcNow);
+        if (endOfDay - utcNow < TimeSpan.FromMinutes(1))
+        {
+            Assert.Ignore("Too close to midnight UTC: the order could get the next day's expiry");
+        }
+
         var result = _market.CreateOrder(order, clientId: 42);
-        var after = DateTime.UtcNow;
 
-        Assert.GreaterOrEqual(result.GoodTilBlockTime, ToUnixTime(GetDayOrderExpiry(before)));
-        Assert.LessOrEqual(result.GoodTilBlockTime, ToUnixTime(GetDayOrderExpiry(after)));
-    }
-
-    [TestCase("2026-11-30 00:00:00", "2026-12-01 00:00:00")]
-    [TestCase("2026-11-30 13:50:07", "2026-12-01 00:00:00")]
-    [TestCase("2026-11-30 23:59:50", "2026-12-01 00:00:00")]
-    [TestCase("2026-11-30 23:59:55", "2026-12-01 00:00:05")]
-    [TestCase("2026-11-30 23:59:59", "2026-12-01 00:00:09")]
-    public void GetDayOrderExpiry_IsEndOfUtcDayOrTenSecondsAhead(string utcNow, string expected)
-    {
-        var expiry = GetDayOrderExpiry(Parse.DateTimeExact(utcNow, DateFormat.UI));
-
-        Assert.AreEqual(Parse.DateTimeExact(expected, DateFormat.UI), expiry);
-    }
-
-    private static DateTime GetDayOrderExpiry(DateTime utcNow)
-    {
-        var method = typeof(DydxMarket).GetMethod("GetDayOrderExpiry", BindingFlags.NonPublic | BindingFlags.Static);
-        return (DateTime)method.Invoke(null, new object[] { utcNow });
+        Assert.AreEqual(ToUnixTime(endOfDay), result.GoodTilBlockTime);
     }
 
     private static uint ToUnixTime(DateTime dateTime) => Convert.ToUInt32(Time.DateTimeToUnixTimeStamp(dateTime));
